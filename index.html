@@ -511,48 +511,45 @@
         //   2. Salin URL dari deployment yang aktif
         //   3. Tempel di bawah ini (ganti teks GANTI_DENGAN_URL_APPS_SCRIPT_ANDA)
         // ============================================================
-        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwMSdJEtyL81YML8hWCWCDrtlgyYZPbHQCxxcaknU6ZxPuomLl4ZC9XE06gngWexNay/exec";
-
-        // Deteksi mode: jika WEB_APP_URL sudah diisi, gunakan server sungguhan
-        // Jika belum diisi, akan masuk ke mode simulasi (hanya untuk testing lokal)
-        var _isServerMode = (WEB_APP_URL !== "" && WEB_APP_URL !== "https://script.google.com/macros/s/AKfycbwMSdJEtyL81YML8hWCWCDrtlgyYZPbHQCxxcaknU6ZxPuomLl4ZC9XE06gngWexNay/exec");
-        if (_isServerMode) {
-            // Override window.google agar kode tahu bahwa kita tidak di dalam GAS iframe
-            window.google = window.google || { script: { run: {} } };
-        }
-
+        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbz87dNR-xRofS94Zr2pWgboAswlBRaeUDN-DTOseo2Rh2I-TaovCBjUWfhAuz1OYfEj/exec";
+        // Production only: missing configuration must never enable simulated login.
+        var _isServerMode = true;
         function gasRun(funcName) {
             var args = Array.prototype.slice.call(arguments, 1);
-            
-            // Cek apakah URL sudah dikonfigurasi
-            if (!_isServerMode) {
-                return new Promise(function(resolve, reject) {
-                    Swal.fire(
-                        'Konfigurasi Diperlukan',
-                        'Isi konstanta <b>WEB_APP_URL</b> di file index.html dengan URL Google Apps Script Web App Anda, lalu deploy ulang ke GitHub.',
-                        'warning'
-                    );
-                    reject(new Error("WEB_APP_URL belum dikonfigurasi."));
-                });
-            }
-
-            // fetch ke Google Apps Script
-            // redirect:follow WAJIB karena GAS selalu melakukan redirect sebelum memberikan respons
-            return fetch(WEB_APP_URL, {
-                method: 'POST',
-                redirect: 'follow',
-                headers: { 'Content-Type': 'text/plain' },
-                body: JSON.stringify({ functionName: funcName, arguments: args })
-            })
-            .then(function(response) {
-                if (!response.ok) throw new Error('HTTP error: ' + response.status);
-                return response.json();
-            })
-            .then(function(res) {
-                if (res.success === false) {
-                    throw new Error(res.error || "Terjadi kesalahan di server.");
+            return new Promise(function(resolve,reject) {
+                var done=false, controller=null;
+                var timer=setTimeout(function(){
+                    finish(new Error('Server belum merespons dalam 45 detik. Periksa koneksi dan URL deployment. Penyimpanan mungkin masih diproses; periksa hasil sebelum mengulangi.'));
+                    if(controller) controller.abort();
+                },45000);
+                function finish(error,result) {
+                    if(done) return;
+                    done=true; clearTimeout(timer);
+                    if(error) { reject(new Error(error.message || String(error))); return; }
+                    if(!result || typeof result.success !== 'boolean') { reject(new Error('Respons server tidak valid. Gunakan deployment FUB Magang terbaru.')); return; }
+                    resolve(result);
                 }
-                return res.result;
+                try {
+                    if(typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.withSuccessHandler === 'function') {
+                        var runner=google.script.run.withSuccessHandler(function(res){finish(null,res);}).withFailureHandler(function(err){finish(err);});
+                        runner[funcName].apply(runner,args);
+                        return;
+                    }
+                    if(!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(WEB_APP_URL)) {
+                        finish(new Error('WEB_APP_URL belum valid. Isi dengan URL Web App /exec FUB Magang.')); return;
+                    }
+                    controller=new AbortController();
+                    fetch(WEB_APP_URL,{method:'POST',redirect:'follow',signal:controller.signal,
+                        headers:{'Content-Type':'text/plain;charset=utf-8'},
+                        body:JSON.stringify({functionName:funcName,arguments:args})
+                    }).then(function(response){
+                        if(!response.ok) throw new Error('Server mengembalikan HTTP '+response.status+'. Periksa deployment dan akses Web App.');
+                        return response.json();
+                    }).then(function(res){
+                        if(res && res.success === false) throw new Error(res.error || res.message || 'Permintaan server gagal.');
+                        finish(null,res && res.result);
+                    }).catch(function(err){finish(err);});
+                } catch(err) {finish(err);}
             });
         }
 
@@ -935,7 +932,7 @@
             var m = bootstrap.Modal.getInstance(document.getElementById('modalUser'));
             if(m) m.hide();
 
-            if(typeof google === 'undefined') {
+            if(!_isServerMode) {
                 setTimeout(function(){ delete appData.users[0]._isSyncing; renderAdminDashboard(); }, 1000);
             } else {
                 gasRun('saveUser', Auth.getToken(), payload).then(function(res){
@@ -952,7 +949,7 @@
                     var backup = JSON.parse(JSON.stringify(appData.users));
                     appData.users = appData.users.filter(function(x){return String(x.username) !== String(username)});
                     renderAdminDashboard();
-                    if(typeof google !== 'undefined') {
+                    if(_isServerMode) {
                         gasRun('deleteUser', Auth.getToken(), username).then(function(res){
                             if(handleSessionExpired(res)) return;
                             if(!res.success) { appData.users = backup; renderAdminDashboard(); Swal.fire('Error', res.message, 'error'); }
@@ -1444,5 +1441,5 @@ function renderDplReport() {
 
     })();
     </script>
-</body>
+<div style="position:fixed;bottom:4px;right:8px;font-size:11px;color:#64748b;pointer-events:none;z-index:10">Versi: MAGANG-KONEKSI-03</div></body>
 </html>
